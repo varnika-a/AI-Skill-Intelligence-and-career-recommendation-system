@@ -39,7 +39,7 @@ def student_whatif(student_id):
     student = Student.query.get_or_404(student_id)
     from models.skill import Skill
     all_skills = db.session.query(Skill).all()
-    
+
     simulation = None
     if request.method == 'POST':
         skill_name = request.form.get('skill_name')
@@ -49,7 +49,7 @@ def student_whatif(student_id):
             new_score = 75.0
         new_score = max(0, min(100, new_score))  # clamp 0-100
         simulation = simulate_skill_boost(student, skill_name, new_score, db.session)
-    
+
     return render_template('whatif_simulator.html', student=student, all_skills=all_skills, simulation=simulation)
 
 
@@ -57,11 +57,11 @@ def student_whatif(student_id):
 def student_evolution(student_id):
     from services.skill_evolution_tracker import get_all_skill_histories, record_assessment
     from models.skill import Skill
-    
+
     student = Student.query.get_or_404(student_id)
     all_skills = db.session.query(Skill).all()
     error = None
-    
+
     if request.method == 'POST':
         skill_name = request.form.get('skill_name')
         try:
@@ -70,7 +70,10 @@ def student_evolution(student_id):
             new_score = 50.0
         new_score = max(0, min(100, new_score))  # clamp 0-100
         error = record_assessment(student, skill_name, new_score, db.session)
-    
+        # recalculate the saved skill scores after a new assessment
+        from routes.profile import recalculate_student_scores
+        recalculate_student_scores(student)
+
     histories = get_all_skill_histories(student, db.session, limit=20)
     return render_template('skill_evolution.html', student=student, all_skills=all_skills, histories=histories, error=error)
 
@@ -102,4 +105,3 @@ def student_dashboard(student_id):
         'histories': histories,
     }
     return render_template('dashboard.html', student=student, dashboard=dashboard)
-

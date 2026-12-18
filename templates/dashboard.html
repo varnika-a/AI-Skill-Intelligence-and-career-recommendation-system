@@ -22,7 +22,11 @@
       <div class="card-header"><h5 class="mb-0">Current skill profile</h5></div>
       <div class="card-body">
         {% if dashboard.skill_labels %}
-          <canvas id="skillChart" height="230"></canvas>
+          <div id="skillChartBox" style="position: relative;"
+               data-labels='{{ dashboard.skill_labels|tojson }}'
+               data-scores='{{ dashboard.skill_scores|tojson }}'>
+            <canvas id="skillChart"></canvas>
+          </div>
         {% else %}
           <p class="text-muted mb-0">Add skills to see your proficiency profile.</p>
         {% endif %}
@@ -64,11 +68,30 @@
 {% if dashboard.skill_labels %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
-  new Chart(document.getElementById('skillChart'), {
-    type: 'bar',
-    data: { labels: {{ dashboard.skill_labels|tojson }}, datasets: [{ label: 'Proficiency', data: {{ dashboard.skill_scores|tojson }}, backgroundColor: '#0d6efd', borderRadius: 4 }] },
-    options: { responsive: true, scales: { y: { beginAtZero: true, max: 100 } }, plugins: { legend: { display: false } } }
-  });
+  (function () {
+    var box = document.getElementById('skillChartBox');
+    var labels = JSON.parse(box.dataset.labels);
+    var scores = JSON.parse(box.dataset.scores);
+    box.style.height = (labels.length * 24 + 80) + 'px';
+    new Chart(document.getElementById('skillChart'), {
+      type: 'bar',
+      data: {
+        labels: labels,
+        datasets: [{ label: 'Proficiency', data: scores, backgroundColor: '#0d6efd', borderRadius: 4 }]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        scales: {
+          x: { beginAtZero: true, max: 100 },
+          y: { ticks: { autoSkip: false } }
+        },
+        plugins: { legend: { display: false } }
+      }
+    });
+  })();
 </script>
 {% endif %}
 {% endblock %}

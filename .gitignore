@@ -5,3 +5,5 @@ __pycache__/
 .DS_Store
 student_skills.db
 uploads/
+.pytest_cache/
+instance/

@@ -14,6 +14,40 @@ def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in current_app.config.get('ALLOWED_EXTENSIONS', set())
 
 
+def recalculate_student_scores(student):
+    """Compute and save the weighted score of every skill of the student."""
+    from models.skill import Skill, StudentSkill as SS
+    from models.assessment import Assessment
+
+    skill_ids = {ss.skill_id for ss in SS.query.filter_by(student_id=student.id).all()}
+    skill_ids |= {a.skill_id for a in Assessment.query.filter_by(student_id=student.id).all()}
+
+    results = []
+    for sid in skill_ids:
+        skill = Skill.query.get(sid)
+        if not skill:
+            continue
+        ss = SS.query.filter_by(student_id=student.id, skill_id=sid).first()
+        self_report = ss.self_report if ss else None
+        assessments = Assessment.query.filter_by(student_id=student.id, skill_id=sid).all()
+        assessment_score = (sum(a.score for a in assessments) / len(assessments)) if assessments else None
+        resume_evidence = 65.0 if (ss and ss.evidence and 'resume' in ss.evidence) else None
+
+        # project evidence: TODO in a later phase
+        final = compute_skill_score(self_report=self_report, assessment=assessment_score,
+                                    project_evidence=None, resume_evidence=resume_evidence)
+        if not ss:
+            ss = SS(student_id=student.id, skill_id=sid, proficiency_score=final, evidence='computed')
+            db.session.add(ss)
+        else:
+            ss.proficiency_score = final
+            if 'computed' not in (ss.evidence or ''):
+                ss.evidence = (ss.evidence or '') + ';computed'
+        results.append({'skill': skill.name, 'score': final, 'classification': classify_score(final)})
+    db.session.commit()
+    return results
+
+
 @profile_bp.route('/')
 def list_profiles():
     students = Student.query.all()
@@ -93,7 +127,7 @@ def upload_resume(student_id):
                 import pdfplumber
                 with pdfplumber.open(dest) as pdf:
                     for p in pdf.pages:
-                        text += '\n' + p.extract_text() or ''
+                        text += '\n' + (p.extract_text() or '')
             except Exception:
                 # fallback: read raw bytes
                 try:
@@ -110,26 +144,6 @@ def upload_resume(student_id):
 
             # Do not yet persist; redirect to review page
             return redirect(url_for('profile.confirm_skills', student_id=student.id))
-            # Store extracted skills as StudentSkill evidence 'resume' (moved to confirm route)
-            from models.skill import Skill
-            from models.skill import StudentSkill as SS
-            for sk_name in extracted:
-                skill_obj = Skill.query.filter_by(name=sk_name).first()
-                if not skill_obj:
-                    continue
-                ss = SS.query.filter_by(student_id=student.id, skill_id=skill_obj.id).first()
-                if not ss:
-                    ss = SS(student_id=student.id, skill_id=skill_obj.id, evidence='resume')
-                    db.session.add(ss)
-                else:
-                    # append evidence note
-                    ev = ss.evidence or ''
-                    if 'resume' not in ev:
-                        ss.evidence = (ev + ';resume').lstrip(';')
-            db.session.commit()
-
-            # unreachable
-            return redirect(url_for('profile.view_profile', student_id=student.id))
         else:
             flash('Invalid file type', 'danger')
             return redirect(request.url)
@@ -166,13 +180,13 @@ def confirm_skills(student_id):
                 if f'resume(conf' not in ev:
                     ss.evidence = (ev + f';resume(conf={conf:.2f})').lstrip(';')
         db.session.commit()
+        recalculate_student_scores(student)
         # clear session key
         session.pop(session_key, None)
         flash('Selected skills saved to your profile.', 'success')
         return redirect(url_for('profile.view_profile', student_id=student.id))
 
     return render_template('confirm_skills.html', student=student, extracted=extracted)
-
 
 
 @profile_bp.route('/<int:student_id>/skills', methods=['POST'])
@@ -203,6 +217,7 @@ def add_skill(student_id):
         except Exception:
             pass
     db.session.commit()
+    recalculate_student_scores(student)
     flash('Skill updated', 'success')
     return redirect(url_for('profile.view_profile', student_id=student.id))
 
@@ -216,55 +231,10 @@ def delete_profile(student_id):
     return redirect(url_for('profile.list_profiles'))
 
 
-
 @profile_bp.route('/<int:student_id>/score')
 def score_profile(student_id):
     student = Student.query.get_or_404(student_id)
-    # gather candidate skills from student_skills and assessments
-    from models.skill import Skill, StudentSkill as SS
-    from models.assessment import Assessment
-
-    candidate_skill_ids = set()
-    for ss in SS.query.filter_by(student_id=student.id).all():
-        candidate_skill_ids.add(ss.skill_id)
-    for a in Assessment.query.filter_by(student_id=student.id).all():
-        candidate_skill_ids.add(a.skill_id)
-
-    results = []
-    for sid in candidate_skill_ids:
-        skill = Skill.query.get(sid)
-        ss = SS.query.filter_by(student_id=student.id, skill_id=sid).first()
-        # self report
-        self_report = None
-        if ss and ss.self_report is not None:
-            self_report = ss.self_report
-
-        # assessment average
-        assessments = Assessment.query.filter_by(student_id=student.id, skill_id=sid).all()
-        assessment_score = None
-        if assessments:
-            assessment_score = sum(a.score for a in assessments) / len(assessments)
-
-        # resume evidence
-        resume_evidence = None
-        if ss and ss.evidence and 'resume' in ss.evidence:
-            resume_evidence = 65.0
-
-        # project evidence: TODO in Phase 8
-        project_evidence = None
-
-        final = compute_skill_score(self_report=self_report, assessment=assessment_score, project_evidence=project_evidence, resume_evidence=resume_evidence)
-
-        # persist computed score into StudentSkill (proficiency_score 0-100)
-        if not ss:
-            ss = SS(student_id=student.id, skill_id=skill.id, proficiency_score=final, evidence='computed')
-            db.session.add(ss)
-        else:
-            ss.proficiency_score = final
-            ss.evidence = (ss.evidence or '') + ';computed'
-        results.append({'skill': skill.name, 'score': final, 'classification': classify_score(final)})
-
-    db.session.commit()
+    results = recalculate_student_scores(student)
     return render_template('profile_scores.html', student=student, results=results)
 
 
